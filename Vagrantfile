@@ -17,7 +17,7 @@ apt-get install -y mosquitto mosquitto-clients
 
 cat <<EOT > /etc/mosquitto/conf.d/localbroker.conf
 allow_anonymous true
-listener 1883 0.0.0.0
+listener 1883 192.168.123.123
 EOT
 
 systemctl enable mosquitto
