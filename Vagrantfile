@@ -3,14 +3,17 @@
 # vi: set ft=ruby :
 
 $bootstrap_debian = <<SCRIPT
+set -o errexit
+export DEBIAN_FRONTEND=noninteractive
 # apt-get update && sudo apt-get -y upgrade && sudo apt-get -y dist-upgrade
-apt update
-apt upgrade -y
-apt install -y python3-pip python3-venv
+apt-get update
+apt-get install -y python3-pip python3-venv
 SCRIPT
 
 $install_mosquitto = <<SCRIPT
-apt install -y mosquitto mosquitto-clients
+set -o errexit
+export DEBIAN_FRONTEND=noninteractive
+apt-get install -y mosquitto mosquitto-clients
 
 cat <<EOT > /etc/mosquitto/conf.d/localbroker.conf
 allow_anonymous true
@@ -24,22 +27,29 @@ systemctl status --full --no-pager mosquitto
 SCRIPT
 
 $install_mqtt2cmd = <<SCRIPT
+set -o errexit
 rm -rf /vagrant/env
 /vagrant/mqtt2cmd/bin/create-env.sh
 source /vagrant/env/bin/activate
 pip install --upgrade pip
-echo '[ -e /vagrant/env/bin/activate ] && source /vagrant/env/bin/activate' >> ~/.bashrc
+grep -qF '/vagrant/env/bin/activate' ~/.bashrc || \
+    echo '[ -e /vagrant/env/bin/activate ] && source /vagrant/env/bin/activate' >> ~/.bashrc
 
-ln -s /vagrant/data/config.yaml.vagrant ~/mqtt2cmd.config.yaml
+ln -sfn /vagrant/data/config.yaml.vagrant ~/mqtt2cmd.config.yaml
 sudo cp -v /vagrant/mqtt2cmd/bin/mqtt2cmd.service.vagrant /lib/systemd/system/mqtt2cmd.service
 sudo systemctl enable --now mqtt2cmd.service
 
-ln -s /vagrant/mqtt2cmd/bin/tail_log.sh ~/
-ln -s /vagrant/mqtt2cmd/bin/reload_config.sh ~/
-ln -s /vagrant/mqtt2cmd/tests/basic_test.sh.vagrant ~/basic_test.sh
+ln -sfn /vagrant/mqtt2cmd/bin/tail_log.sh ~/tail_log.sh
+ln -sfn /vagrant/mqtt2cmd/bin/reload_config.sh ~/reload_config.sh
+ln -sfn /vagrant/mqtt2cmd/tests/basic_test.sh.vagrant ~/basic_test.sh
 SCRIPT
 
 $test_mqtt2cmd = <<SCRIPT
+set -o errexit
+# Messages published before mqtt2cmd is connected to the broker are lost
+timeout 60 bash -c 'until sudo journalctl -u mqtt2cmd --no-pager --output=cat | \
+    grep "connected with flags" > /dev/null; do sleep 1; done' || \
+    echo "mqtt2cmd did not connect to the broker" >&2
 sudo systemctl status --full --no-pager mqtt2cmd
 ~/basic_test.sh
 SCRIPT
@@ -56,13 +66,15 @@ Vagrant.configure("2") do |config|
 
     config.vm.hostname = "mqtt2cmdVM"
     # config.vm.box = "generic/ubuntu2204"
-    config.vm.box = "debian/bullseye64"
+    config.vm.box = "debian/bookworm64"
     # config.vm.box_check_update = false
 
     # config.vm.synced_folder "#{ENV['PWD']}", "/vagrant", disabled: false, type: "sshfs"
     # Optional: Uncomment line above and comment out the line below if you have
     # the vagrant sshfs plugin and would like to mount the directory using sshfs.
-    config.vm.synced_folder ".", "/vagrant", type: "rsync"
+    # env is created inside the VM. Without the exclude, rsync --delete wipes
+    # it on every "vagrant up" or "vagrant reload" and the service can't start.
+    config.vm.synced_folder ".", "/vagrant", type: "rsync", rsync__exclude: ["env/"]
 
     config.vm.network 'private_network', ip: "192.168.123.123"
 
